@@ -28,6 +28,15 @@ class ArticleExportRequest(BaseModel):
     status: str = "edited"
 
 
+class ArticleSaveRequest(BaseModel):
+    title: str = Field(default="untitled", min_length=1, max_length=200)
+    content: str = Field(min_length=1)
+    platform: str = "wechat"
+    outline: str = ""
+    status: str = "edited"
+    change_note: str = Field(default="manual edit", max_length=255)
+
+
 class ArticleRead(BaseModel):
     id: int
     title: str

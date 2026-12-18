@@ -13,9 +13,11 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import WritingStudio from './pages/WritingStudio'
 import ArticleAssessmentPage from './pages/ArticleAssessment'
+import LibraryWorkspace from './pages/LibraryWorkspace'
 import { getHealth } from './api/system'
+import type { ArticleAssessmentSeed, WritingStudioSeed } from './types/workspace'
 
-type AppPage = 'write' | 'assess'
+type AppPage = 'write' | 'assess' | 'library'
 export type ApiStatus = 'checking' | 'online' | 'offline'
 
 const pages: Array<{ id: AppPage; label: string; description: string; icon: LucideIcon }> = [
@@ -31,10 +33,16 @@ const pages: Array<{ id: AppPage; label: string; description: string; icon: Luci
     description: '判断文章是否值得发布',
     icon: ClipboardCheck,
   },
+  {
+    id: 'library',
+    label: '作品库',
+    description: '回看草稿、素材和版本',
+    icon: Library,
+  },
 ]
 
 const resources: Array<{ label: string; icon: LucideIcon; meta: string }> = [
-  { label: '素材沉淀', icon: Library, meta: 'Local' },
+  { label: '版本记录', icon: Library, meta: 'Local' },
   { label: 'Markdown 导出', icon: FileText, meta: 'Portable' },
   { label: '风格记忆', icon: Sparkles, meta: 'BYOK' },
 ]
@@ -42,6 +50,8 @@ const resources: Array<{ label: string; icon: LucideIcon; meta: string }> = [
 export default function App() {
   const [activePage, setActivePage] = useState<AppPage>('write')
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
+  const [writingSeed, setWritingSeed] = useState<WritingStudioSeed | null>(null)
+  const [assessmentSeed, setAssessmentSeed] = useState<ArticleAssessmentSeed | null>(null)
   const currentPage = pages.find(page => page.id === activePage) || pages[0]
 
   const checkApiStatus = useCallback(() => {
@@ -66,6 +76,16 @@ export default function App() {
       window.removeEventListener('focus', checkApiStatus)
     }
   }, [checkApiStatus])
+
+  const openWritingWithSeed = useCallback((seed: WritingStudioSeed) => {
+    setWritingSeed(seed)
+    setActivePage('write')
+  }, [])
+
+  const openAssessmentWithSeed = useCallback((seed: ArticleAssessmentSeed) => {
+    setAssessmentSeed(seed)
+    setActivePage('assess')
+  }, [])
 
   return (
     <div className="studio">
@@ -142,9 +162,23 @@ export default function App() {
 
         <div className="app-content">
           {activePage === 'write' ? (
-            <WritingStudio apiStatus={apiStatus} />
+            <WritingStudio
+              apiStatus={apiStatus}
+              initialSeed={writingSeed}
+              onSeedConsumed={() => setWritingSeed(null)}
+            />
+          ) : activePage === 'assess' ? (
+            <ArticleAssessmentPage
+              apiStatus={apiStatus}
+              initialSeed={assessmentSeed}
+              onSeedConsumed={() => setAssessmentSeed(null)}
+            />
           ) : (
-            <ArticleAssessmentPage apiStatus={apiStatus} />
+            <LibraryWorkspace
+              apiStatus={apiStatus}
+              onUseMaterial={openWritingWithSeed}
+              onAssessArticle={openAssessmentWithSeed}
+            />
           )}
         </div>
       </div>

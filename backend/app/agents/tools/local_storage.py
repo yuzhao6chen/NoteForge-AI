@@ -14,6 +14,7 @@ class LocalStorageTool:
         self.articles_dir = self.base_dir / "articles"
         self.exports_dir = self.base_dir / "exports"
         self.agent_runs_dir = self.base_dir / "agent_runs"
+        self.article_versions_dir = self.base_dir / "article_versions"
         self.profile_dir = self.base_dir / "profile"
         self.style_profile_path = self.profile_dir / "style_profile.json"
 
@@ -22,6 +23,7 @@ class LocalStorageTool:
             self.articles_dir,
             self.exports_dir,
             self.agent_runs_dir,
+            self.article_versions_dir,
             self.profile_dir,
         ]:
             d.mkdir(parents=True, exist_ok=True)
@@ -65,6 +67,27 @@ class LocalStorageTool:
         except json.JSONDecodeError:
             return {}
 
+    def _strip_frontmatter(self, text: str) -> str:
+        if not text.startswith("---\n"):
+            return text
+        end = text.find("\n---", 4)
+        if end == -1:
+            return text
+        return text[end + 4:].lstrip("\n")
+
+    def _article_body_from_markdown(self, text: str) -> str:
+        marker = "\n## 正文\n\n"
+        if marker in text:
+            return text.split(marker, 1)[1].strip()
+        return self._strip_frontmatter(text).strip()
+
+    def _article_preview(self, text: str, limit: int = 180) -> str:
+        body = self._article_body_from_markdown(text)
+        compact = re.sub(r"\s+", " ", body).strip()
+        if len(compact) <= limit:
+            return compact
+        return compact[:limit].rstrip() + "..."
+
     def _resolve_existing_file(self, base_dir: Path, item_id: str, suffix: str) -> Path:
         path = (base_dir / f"{item_id}{suffix}").resolve()
         try:
@@ -74,6 +97,23 @@ class LocalStorageTool:
         if not path.exists():
             raise FileNotFoundError(f"Storage item not found: {item_id}")
         return path
+
+    def _resolve_item_dir(self, base_dir: Path, item_id: str) -> Path:
+        path = (base_dir / item_id).resolve()
+        try:
+            path.relative_to(base_dir.resolve())
+        except ValueError as exc:
+            raise FileNotFoundError(f"Invalid storage id: {item_id}") from exc
+        return path
+
+    def _build_article_markdown(self, metadata: dict, content: str, outline: str = "") -> str:
+        md = self._frontmatter(metadata)
+        if outline:
+            md += "\n\n## 文章大纲\n\n"
+            md += outline
+        md += "\n\n## 正文\n\n"
+        md += content
+        return md
 
     def save_material(
         self,
@@ -126,16 +166,10 @@ class LocalStorageTool:
             "platform": platform,
             "status": status,
             "created_at": self._now(),
+            "updated_at": self._now(),
         }
 
-        md = self._frontmatter(metadata)
-
-        if outline:
-            md += "\n\n## 文章大纲\n\n"
-            md += outline
-
-        md += "\n\n## 正文\n\n"
-        md += content
+        md = self._build_article_markdown(metadata, content, outline)
 
         md_path.write_text(md, encoding="utf-8")
         meta_path.write_text(
@@ -143,10 +177,21 @@ class LocalStorageTool:
             encoding="utf-8",
         )
 
+        version = self._save_article_version(
+            article_id=article_id,
+            title=title,
+            content=content,
+            platform=platform,
+            outline=outline,
+            status=status,
+            change_note="initial draft",
+        )
+
         return {
             "id": article_id,
             "path": str(md_path),
             "meta_path": str(meta_path),
+            "version": version,
         }
 
     def save_agent_run(self, task_type: str, input_data: dict, output_data: dict) -> dict:
@@ -200,12 +245,7 @@ class LocalStorageTool:
             "created_at": self._now(),
         }
 
-        md = self._frontmatter(metadata)
-        if outline:
-            md += "\n\n## 文章大纲\n\n"
-            md += outline
-        md += "\n\n## 正文\n\n"
-        md += content
+        md = self._build_article_markdown(metadata, content, outline)
 
         export_path.write_text(md, encoding="utf-8")
 
@@ -261,10 +301,16 @@ class LocalStorageTool:
         items = []
         for path in sorted(self.articles_dir.glob("*.md"), reverse=True):
             metadata = self._read_json(path.with_suffix(".meta.json"))
+            text = path.read_text(encoding="utf-8")
             items.append({
                 "id": path.stem,
                 "title": metadata.get("title", path.stem),
+                "platform": metadata.get("platform", "wechat"),
+                "status": metadata.get("status", "draft"),
                 "created_at": metadata.get("created_at", ""),
+                "updated_at": metadata.get("updated_at", metadata.get("created_at", "")),
+                "preview": self._article_preview(text),
+                "version_count": self._version_count(path.stem),
                 "path": str(path),
             })
         return items
@@ -273,10 +319,15 @@ class LocalStorageTool:
         items = []
         for path in sorted(self.materials_dir.glob("*.md"), reverse=True):
             metadata = self._read_json(path.with_suffix(".meta.json"))
+            text = path.read_text(encoding="utf-8")
             items.append({
                 "id": path.stem,
                 "title": metadata.get("title", path.stem),
+                "source_type": metadata.get("source_type", "idea"),
+                "source_name": metadata.get("source_name", ""),
+                "summary": metadata.get("summary", ""),
                 "created_at": metadata.get("created_at", ""),
+                "preview": re.sub(r"\s+", " ", self._strip_frontmatter(text)).strip()[:180],
                 "path": str(path),
             })
         return items
@@ -284,10 +335,20 @@ class LocalStorageTool:
     def read_article(self, article_id: str) -> dict:
         path = self._resolve_existing_file(self.articles_dir, article_id, ".md")
         metadata = self._read_json(path.with_suffix(".meta.json"))
+        raw_content = path.read_text(encoding="utf-8")
+        body_content = self._article_body_from_markdown(raw_content)
         return {
             "id": article_id,
             "title": metadata.get("title", article_id),
-            "content": path.read_text(encoding="utf-8"),
+            "platform": metadata.get("platform", "wechat"),
+            "outline": metadata.get("outline", ""),
+            "status": metadata.get("status", "draft"),
+            "created_at": metadata.get("created_at", ""),
+            "updated_at": metadata.get("updated_at", metadata.get("created_at", "")),
+            "content": raw_content,
+            "body_content": body_content,
+            "preview": self._article_preview(raw_content),
+            "version_count": self._version_count(article_id),
             "path": str(path),
             "metadata": metadata,
         }
@@ -295,10 +356,152 @@ class LocalStorageTool:
     def read_material(self, material_id: str) -> dict:
         path = self._resolve_existing_file(self.materials_dir, material_id, ".md")
         metadata = self._read_json(path.with_suffix(".meta.json"))
+        raw_content = path.read_text(encoding="utf-8")
         return {
             "id": material_id,
             "title": metadata.get("title", material_id),
-            "content": path.read_text(encoding="utf-8"),
+            "source_type": metadata.get("source_type", "idea"),
+            "source_name": metadata.get("source_name", ""),
+            "summary": metadata.get("summary", ""),
+            "created_at": metadata.get("created_at", ""),
+            "content": raw_content,
+            "body_content": self._strip_frontmatter(raw_content).strip(),
+            "preview": re.sub(r"\s+", " ", self._strip_frontmatter(raw_content)).strip()[:180],
             "path": str(path),
             "metadata": metadata,
+        }
+
+    def update_article(
+        self,
+        article_id: str,
+        title: str,
+        content: str,
+        platform: str = "wechat",
+        outline: str = "",
+        status: str = "edited",
+        change_note: str = "manual edit",
+    ) -> dict:
+        md_path = self._resolve_existing_file(self.articles_dir, article_id, ".md")
+        meta_path = md_path.with_suffix(".meta.json")
+        current_metadata = self._read_json(meta_path)
+        created_at = current_metadata.get("created_at", self._now())
+
+        metadata = {
+            "id": article_id,
+            "title": title,
+            "platform": platform,
+            "status": status,
+            "created_at": created_at,
+            "updated_at": self._now(),
+        }
+
+        md_path.write_text(self._build_article_markdown(metadata, content, outline), encoding="utf-8")
+        meta_path.write_text(
+            json.dumps({**metadata, "outline": outline}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        version = self._save_article_version(
+            article_id=article_id,
+            title=title,
+            content=content,
+            platform=platform,
+            outline=outline,
+            status=status,
+            change_note=change_note,
+        )
+
+        return {
+            **self.read_article(article_id),
+            "saved_version": version,
+        }
+
+    def list_article_versions(self, article_id: str) -> list[dict]:
+        self._resolve_existing_file(self.articles_dir, article_id, ".md")
+        version_dir = self._resolve_item_dir(self.article_versions_dir, article_id)
+        versions = []
+        for path in sorted(version_dir.glob("*.meta.json"), reverse=True):
+            metadata = self._read_json(path)
+            version_id = metadata.get("version_id", path.name.replace(".meta.json", ""))
+            content_path = version_dir / f"{version_id}.md"
+            versions.append({
+                **metadata,
+                "path": str(content_path),
+            })
+        return versions
+
+    def read_article_version(self, article_id: str, version_no: int) -> dict:
+        self._resolve_existing_file(self.articles_dir, article_id, ".md")
+        version_dir = self._resolve_item_dir(self.article_versions_dir, article_id)
+        for path in version_dir.glob("*.meta.json"):
+            metadata = self._read_json(path)
+            if int(metadata.get("version_no", 0)) != version_no:
+                continue
+            version_id = metadata.get("version_id", path.name.replace(".meta.json", ""))
+            content_path = version_dir / f"{version_id}.md"
+            if not content_path.exists():
+                raise FileNotFoundError(f"Article version content not found: {version_no}")
+            raw_content = content_path.read_text(encoding="utf-8")
+            return {
+                **metadata,
+                "content": raw_content,
+                "body_content": self._article_body_from_markdown(raw_content),
+                "path": str(content_path),
+            }
+        raise FileNotFoundError(f"Article version not found: {version_no}")
+
+    def _version_count(self, article_id: str) -> int:
+        version_dir = self._resolve_item_dir(self.article_versions_dir, article_id)
+        if not version_dir.exists():
+            return 0
+        return len(list(version_dir.glob("*.meta.json")))
+
+    def _save_article_version(
+        self,
+        article_id: str,
+        title: str,
+        content: str,
+        platform: str,
+        outline: str,
+        status: str,
+        change_note: str,
+    ) -> dict:
+        version_dir = self._resolve_item_dir(self.article_versions_dir, article_id)
+        version_dir.mkdir(parents=True, exist_ok=True)
+        version_no = self._version_count(article_id) + 1
+        version_id = f"v{version_no:03d}_{self._file_time()}"
+        md_path = version_dir / f"{version_id}.md"
+        meta_path = version_dir / f"{version_id}.meta.json"
+
+        metadata = {
+            "article_id": article_id,
+            "version_id": version_id,
+            "version_no": version_no,
+            "title": title,
+            "platform": platform,
+            "status": status,
+            "change_note": change_note,
+            "created_at": self._now(),
+        }
+
+        version_md = self._build_article_markdown(metadata, content, outline)
+        md_path.write_text(version_md, encoding="utf-8")
+        meta_path.write_text(
+            json.dumps(
+                {
+                    **metadata,
+                    "outline": outline,
+                    "preview": self._article_preview(version_md),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+        return {
+            **metadata,
+            "outline": outline,
+            "path": str(md_path),
+            "meta_path": str(meta_path),
         }

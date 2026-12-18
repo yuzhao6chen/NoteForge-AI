@@ -39,6 +39,7 @@ import FactReviewPanel from '../components/FactReviewPanel'
 import ReviewPanel from '../components/ReviewPanel'
 import StyleProfilePanel from '../components/StyleProfilePanel'
 import { defaultModelLabel, resizeTextarea } from '../utils/form'
+import type { ArticleAssessmentSeed } from '../types/workspace'
 
 const decisionLabels = {
   ready: '可以发布',
@@ -70,9 +71,11 @@ const demoAssessment = {
 
 interface ArticleAssessmentPageProps {
   apiStatus: ApiStatus
+  initialSeed?: ArticleAssessmentSeed | null
+  onSeedConsumed?: () => void
 }
 
-export default function ArticleAssessmentPage({ apiStatus }: ArticleAssessmentPageProps) {
+export default function ArticleAssessmentPage({ apiStatus, initialSeed, onSeedConsumed }: ArticleAssessmentPageProps) {
   const [title, setTitle] = useState('')
   const [selectedTitle, setSelectedTitle] = useState('')
   const [content, setContent] = useState('')
@@ -90,6 +93,7 @@ export default function ArticleAssessmentPage({ apiStatus }: ArticleAssessmentPa
   const [result, setResult] = useState<ArticleAssessmentResult | null>(null)
 
   const articleInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const appliedSeedRef = useRef('')
 
   useEffect(() => {
     let active = true
@@ -118,6 +122,20 @@ export default function ArticleAssessmentPage({ apiStatus }: ArticleAssessmentPa
   useEffect(() => {
     resizeTextarea(articleInputRef.current)
   }, [content])
+
+  useEffect(() => {
+    if (!initialSeed || appliedSeedRef.current === initialSeed.id) return
+
+    appliedSeedRef.current = initialSeed.id
+    setTitle(initialSeed.title)
+    setSelectedTitle(initialSeed.title)
+    setContent(initialSeed.content)
+    setTargetReader(initialSeed.targetReader || targetReader)
+    setResult(null)
+    setStyleMemoryStatus('')
+    setError('')
+    onSeedConsumed?.()
+  }, [initialSeed, onSeedConsumed, targetReader])
 
   async function handleAssess() {
     if (!apiReady) {

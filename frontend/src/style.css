@@ -1746,6 +1746,223 @@ pre {
   color: #6e4a12;
 }
 
+.library-shell {
+  grid-template-columns: minmax(300px, 0.58fr) minmax(0, 1.42fr);
+}
+
+.library-index {
+  display: grid;
+  align-content: start;
+}
+
+.library-tabs {
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+}
+
+.library-list {
+  display: grid;
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.library-list-item {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text-soft);
+  cursor: pointer;
+  padding: 11px;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.library-list-item:hover,
+.library-list-item.active {
+  border-color: var(--primary);
+  background: var(--primary-wash);
+  box-shadow: 0 0 0 3px rgba(14, 91, 84, 0.08);
+}
+
+.library-list-item svg {
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+.library-list-item span {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.library-list-item b {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-list-item small,
+.library-list-item em {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+}
+
+.library-list-item em {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+.library-empty-note {
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+  padding: 12px;
+}
+
+.library-detail {
+  display: grid;
+  min-width: 0;
+  grid-column: 2;
+  gap: 16px;
+}
+
+.library-summary {
+  grid-column: auto;
+}
+
+.library-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.library-outline {
+  margin-top: 14px;
+}
+
+.library-outline textarea {
+  min-height: 120px;
+  margin: 0 12px 12px;
+  width: calc(100% - 24px);
+}
+
+.library-article-editor {
+  min-height: 620px;
+}
+
+.version-section select {
+  margin-bottom: 10px;
+}
+
+.version-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 13px;
+  margin: 10px 0;
+  padding: 10px 11px;
+}
+
+.version-meta b {
+  color: var(--text);
+}
+
+.version-meta span {
+  color: var(--muted);
+}
+
+.diff-view {
+  display: grid;
+  max-height: 620px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+}
+
+.diff-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  border-bottom: 1px solid rgba(23, 28, 27, 0.06);
+  color: var(--text-soft);
+  font-family: var(--font-serif);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.diff-row:last-child {
+  border-bottom: 0;
+}
+
+.diff-row span {
+  display: grid;
+  place-items: start center;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-weight: 700;
+  padding-top: 9px;
+}
+
+.diff-row p {
+  margin: 0;
+  padding: 8px 10px 8px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-row.added {
+  background: var(--primary-wash);
+}
+
+.diff-row.added span {
+  color: var(--primary);
+}
+
+.diff-row.removed {
+  background: #fff7f6;
+}
+
+.diff-row.removed span {
+  color: var(--danger);
+}
+
+.diff-row.same {
+  background: #fff;
+}
+
+.material-reader {
+  max-height: 760px;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.9;
+}
+
+.library-empty-state {
+  grid-column: 2;
+}
+
 .error,
 .warning,
 .success {
@@ -1872,6 +2089,8 @@ pre {
   .result-summary,
   .result-layout,
   .assessment-layout,
+  .library-detail,
+  .library-empty-state,
   .empty-state {
     grid-column: 1;
   }
@@ -1987,6 +2206,7 @@ pre {
   .primary-input-grid,
   .quick-setting-grid,
   .drawer-grid,
+  .library-form-grid,
   .switch-grid,
   .metric-grid,
   .optimization-grid,

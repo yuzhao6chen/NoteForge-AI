@@ -10,6 +10,15 @@ export async function postJson<T>(path: string, data: unknown): Promise<T> {
   return resp.json()
 }
 
+export async function putJson<T>(path: string, data: unknown): Promise<T> {
+  const resp = await request(path, {
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data),
+  })
+  return resp.json()
+}
+
 export async function getJson<T>(path: string): Promise<T> {
   const resp = await request(path)
   return resp.json()

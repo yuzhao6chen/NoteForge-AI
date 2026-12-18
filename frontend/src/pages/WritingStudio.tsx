@@ -32,6 +32,7 @@ import StyleProfilePanel from '../components/StyleProfilePanel'
 import SourceCards from '../components/SourceCards'
 import IdeaBriefPanel from '../components/IdeaBriefPanel'
 import { defaultModelLabel, resizeTextarea } from '../utils/form'
+import type { WritingStudioSeed } from '../types/workspace'
 
 type ResultView = 'draft' | 'quality' | 'outline' | 'research'
 
@@ -52,9 +53,11 @@ const demoInput = {
 
 interface WritingStudioProps {
   apiStatus: ApiStatus
+  initialSeed?: WritingStudioSeed | null
+  onSeedConsumed?: () => void
 }
 
-export default function WritingStudio({ apiStatus }: WritingStudioProps) {
+export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }: WritingStudioProps) {
   const [materialTitle, setMaterialTitle] = useState('')
   const [sourceName, setSourceName] = useState('')
   const [content, setContent] = useState('')
@@ -84,6 +87,7 @@ export default function WritingStudio({ apiStatus }: WritingStudioProps) {
 
   const ideaInputRef = useRef<HTMLTextAreaElement | null>(null)
   const articleEditorRef = useRef<HTMLTextAreaElement | null>(null)
+  const appliedSeedRef = useRef('')
 
   useEffect(() => {
     let active = true
@@ -116,6 +120,25 @@ export default function WritingStudio({ apiStatus }: WritingStudioProps) {
   useEffect(() => {
     if (activeView === 'draft') resizeTextarea(articleEditorRef.current)
   }, [editedArticle, activeView])
+
+  useEffect(() => {
+    if (!initialSeed || appliedSeedRef.current === initialSeed.id) return
+
+    appliedSeedRef.current = initialSeed.id
+    setMaterialTitle(initialSeed.materialTitle)
+    setSourceName(initialSeed.sourceName || '')
+    setContent(initialSeed.content)
+    setTargetReader(initialSeed.targetReader || targetReader)
+    setStyle(initialSeed.style || style)
+    setSelectedTopic(initialSeed.selectedTopic || '')
+    setStyleReference('')
+    setResult(null)
+    setEditedArticle('')
+    setExportPath('')
+    setError('')
+    setActiveView('draft')
+    onSeedConsumed?.()
+  }, [initialSeed, onSeedConsumed, style, targetReader])
 
   async function handleGenerate() {
     if (!apiReady) {
