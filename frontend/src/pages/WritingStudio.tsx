@@ -3,10 +3,12 @@ import {
   Brain,
   BookOpen,
   Check,
+  ChevronDown,
   Copy,
   Download,
   FileText,
   RotateCcw,
+  Save,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -32,6 +34,8 @@ import StyleProfilePanel from '../components/StyleProfilePanel'
 import SourceCards from '../components/SourceCards'
 import IdeaBriefPanel from '../components/IdeaBriefPanel'
 import { defaultModelLabel, resizeTextarea } from '../utils/form'
+import { saveArticle } from '../api/library'
+import { useUnsavedChanges } from '../utils/useUnsavedChanges'
 import type { WritingStudioSeed } from '../types/workspace'
 
 type ResultView = 'draft' | 'quality' | 'outline' | 'research'
@@ -52,12 +56,14 @@ const demoInput = {
 }
 
 interface WritingStudioProps {
+  active: boolean
+  onOpenArticle: (articleId: string) => void
   apiStatus: ApiStatus
   initialSeed?: WritingStudioSeed | null
   onSeedConsumed?: () => void
 }
 
-export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }: WritingStudioProps) {
+export default function WritingStudio({ active, apiStatus, initialSeed, onSeedConsumed, onOpenArticle }: WritingStudioProps) {
   const [materialTitle, setMaterialTitle] = useState('')
   const [sourceName, setSourceName] = useState('')
   const [content, setContent] = useState('')
@@ -80,6 +86,9 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<WorkflowResult | null>(null)
   const [editedArticle, setEditedArticle] = useState('')
+  const [savedDraft, setSavedDraft] = useState<{ body: string; platform: string; count: number } | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [error, setError] = useState('')
   const [exportPath, setExportPath] = useState('')
   const [activeView, setActiveView] = useState<ResultView>('draft')
@@ -88,43 +97,54 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
   const ideaInputRef = useRef<HTMLTextAreaElement | null>(null)
   const articleEditorRef = useRef<HTMLTextAreaElement | null>(null)
   const appliedSeedRef = useRef('')
+  const draftChanged = Boolean(savedDraft && editedArticle !== savedDraft.body)
+  useUnsavedChanges(draftChanged)
 
   useEffect(() => {
-    let active = true
+    if (!active) return
+    let mounted = true
 
     getStyleMemory()
       .then(data => {
-        if (active) setStyleMemory(data)
+        if (mounted) setStyleMemory(data)
       })
       .catch(() => {
-        if (active) setStyleMemory(null)
+        if (mounted) setStyleMemory(null)
       })
 
     getModelOptions()
       .then(data => {
-        if (active) setModelOptions(data.models || [])
+        if (mounted) setModelOptions(data.models || [])
       })
       .catch(() => {
-        if (active) setModelOptions([])
+        if (mounted) setModelOptions([])
       })
 
     return () => {
-      active = false
+      mounted = false
     }
-  }, [])
+  }, [active])
 
   useEffect(() => {
-    resizeTextarea(ideaInputRef.current)
-  }, [content])
+    if (active) resizeTextarea(ideaInputRef.current)
+  }, [active, content])
 
   useEffect(() => {
-    if (activeView === 'draft') resizeTextarea(articleEditorRef.current)
-  }, [editedArticle, activeView])
+    if (active && activeView === 'draft') resizeTextarea(articleEditorRef.current)
+  }, [active, editedArticle, activeView])
 
   useEffect(() => {
     if (!initialSeed || appliedSeedRef.current === initialSeed.id) return
 
     appliedSeedRef.current = initialSeed.id
+    onSeedConsumed?.()
+    if (loading || saving || styleMemoryLoading) {
+      setError('当前操作尚未完成，请稍后从作品库重新送入素材。')
+      return
+    }
+    if ((draftChanged || content || materialTitle) && !window.confirm(
+      draftChanged ? '当前草稿有未保存的修改。放弃修改并载入这份素材？' : '用这份素材开始新草稿？已保存的文章仍可在作品库查看。',
+    )) return
     setMaterialTitle(initialSeed.materialTitle)
     setSourceName(initialSeed.sourceName || '')
     setContent(initialSeed.content)
@@ -133,18 +153,31 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
     setSelectedTopic(initialSeed.selectedTopic || '')
     setStyleReference('')
     setResult(null)
+    setSavedDraft(null)
+    setSaveError('')
+    setStyleMemoryStatus('')
+    setStyleMemoryNote('')
     setEditedArticle('')
     setExportPath('')
     setError('')
     setActiveView('draft')
-    onSeedConsumed?.()
-  }, [initialSeed, onSeedConsumed, style, targetReader])
+  }, [initialSeed, onSeedConsumed, style, targetReader, loading, saving, styleMemoryLoading, draftChanged, content, materialTitle])
+
+  function showGeneratedDraft(data: WorkflowResult) {
+    setResult(data)
+    setEditedArticle(data.article)
+    setSavedDraft({ body: data.article, platform, count: 1 })
+    setSaveError('')
+    setSelectedTopic(data.selected_topic)
+    setActiveView('draft')
+  }
 
   async function handleGenerate() {
     if (!apiReady) {
       setError('后端未连接，启动 backend 后再生成。')
       return
     }
+    if (draftChanged && !window.confirm('重新生成将替换当前未保存的修改，继续吗？')) return
     setError('')
     setExportPath('')
     setStyleMemoryStatus('')
@@ -170,10 +203,7 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
         llm_model: llmModel || undefined,
         quality_mode: qualityMode,
       })
-      setResult(data)
-      setEditedArticle(data.article)
-      setSelectedTopic(data.selected_topic)
-      setActiveView('draft')
+      showGeneratedDraft(data)
     } catch (e) {
       setError(e instanceof Error ? e.message : '生成失败')
     } finally {
@@ -182,6 +212,7 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
   }
 
   function handleUseSample() {
+    if (content && content !== demoInput.content && !window.confirm('用示例替换当前写作素材？')) return
     setMaterialTitle(demoInput.materialTitle)
     setSourceName(demoInput.sourceName)
     setContent(demoInput.content)
@@ -198,6 +229,8 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
       setError('后端未连接，启动 backend 后再运行 Demo。')
       return
     }
+    if ((draftChanged || (content && content !== demoInput.content))
+      && !window.confirm('运行 Demo 将替换当前素材和未保存的草稿，继续吗？')) return
     setError('')
     setExportPath('')
     setStyleMemoryStatus('')
@@ -233,14 +266,34 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
       setStyleReference('')
 
       const data = await runDemoWorkflow(payload)
-      setResult(data)
-      setEditedArticle(data.article)
-      setSelectedTopic(data.selected_topic)
-      setActiveView('draft')
+      showGeneratedDraft(data)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Demo 运行失败')
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function handleSaveDraft() {
+    if (!savedDraft || !result?.article_id || !draftChanged || saving || !apiReady) return
+    setSaveError('')
+    setSaving(true)
+    try {
+      const saved = await saveArticle(result.article_id, {
+        title: articleTitle,
+        content: editedArticle,
+        platform: savedDraft.platform,
+        outline: result.outline,
+        status: 'edited',
+        change_note: '写作页修订',
+        expected_version_count: savedDraft.count,
+      })
+      setSavedDraft({ body: saved.body_content, platform: saved.platform, count: saved.version_count })
+      setEditedArticle(saved.body_content)
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : '保存失败，请重试')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -254,7 +307,7 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
       const data = await exportArticleContent(result.article_id, {
         title: result.titles[0] || result.selected_topic,
         content: editedArticle,
-        platform,
+        platform: savedDraft?.platform || platform,
         outline: result.outline,
         status: editedArticle === result.article ? 'draft' : 'edited',
       })
@@ -293,8 +346,9 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
   }
 
   function handleResetDraft() {
-    if (!result) return
-    setEditedArticle(result.article)
+    if (!savedDraft || !window.confirm('放弃未保存的修改，恢复到上次保存的正文？')) return
+    setEditedArticle(savedDraft.body)
+    setSaveError('')
     setExportPath('')
   }
 
@@ -311,10 +365,10 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
 
   const apiReady = apiStatus === 'online'
   const backendActionTitle = apiReady ? undefined : '请先启动后端服务'
-  const draftChanged = Boolean(result && editedArticle !== result.article)
   const styleMemoryCount = styleMemory?.sample_count || 0
   const styleMemorySummary = styleMemory?.profile?.voice_summary
   const articleTitle = result?.titles?.[0] || result?.selected_topic || '未生成'
+  const articleId = result?.article_id
   const risk = result?.fact_review?.overall_risk || 'low'
   const contentLength = content.trim().length
 
@@ -333,11 +387,11 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
                 <BookOpen size={18} />
                 填入示例
               </button>
-              <button className="secondary" onClick={handleRunDemo} disabled={loading || !apiReady} title={backendActionTitle}>
+              <button className="secondary" onClick={handleRunDemo} disabled={loading || saving || !apiReady} title={backendActionTitle}>
                 <Sparkles size={18} />
                 运行 Demo
               </button>
-              <button className="primary" onClick={handleGenerate} disabled={loading || !apiReady} title={backendActionTitle}>
+              <button className="primary" onClick={handleGenerate} disabled={loading || saving || !apiReady} title={backendActionTitle}>
                 <Sparkles size={18} />
                 {loading ? '生成中...' : result ? '重新生成' : '生成草稿'}
               </button>
@@ -480,12 +534,12 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
               <div className="result-title-block">
                 <span className="eyebrow">Output</span>
                 <h2>{articleTitle}</h2>
-                <p>{result.selected_topic}</p>
+                {articleTitle !== result.selected_topic && <p>{result.selected_topic}</p>}
               </div>
 
               <div className="metric-grid">
                 <Metric icon={<ShieldCheck size={17} />} label="评分" value={String(result.review?.score ?? '-')} />
-                <Metric icon={<Search size={17} />} label="风险" value={risk} />
+                <Metric icon={<Search size={17} />} label="风险" value={risk === 'high' ? '高' : risk === 'medium' ? '中' : risk === 'low' ? '低' : risk} />
                 <Metric icon={<FileText size={17} />} label="字符" value={String(editedArticle.length)} />
                 <Metric icon={<Brain size={17} />} label="记忆" value={result.style_memory_used ? '已用' : '未用'} />
               </div>
@@ -553,10 +607,16 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
                       <div className="section-heading compact-heading">
                         <div>
                           <h2>文章草稿</h2>
-                          <p className="muted">{draftChanged ? '已手动编辑，导出会使用当前编辑稿。' : '当前为 Agent 生成稿，可直接编辑。'}</p>
+                          <p className="muted" role="status">
+                            {saving ? '保存中…' : draftChanged ? '有未保存的修改' : articleId && (
+                              <button className="open-library" onClick={() => onOpenArticle(articleId)}>
+                                已存入作品库 · v{savedDraft?.count}
+                              </button>
+                            )}
+                          </p>
                         </div>
                         <div className="draft-actions">
-                          <button className="secondary" onClick={handleResetDraft} disabled={!draftChanged}>
+                          <button className="secondary" onClick={handleResetDraft} disabled={loading || saving || !draftChanged}>
                             <RotateCcw size={16} />
                             恢复
                           </button>
@@ -582,26 +642,34 @@ export default function WritingStudio({ apiStatus, initialSeed, onSeedConsumed }
                             <Download size={16} />
                             导出
                           </button>
+                          <button className="primary" onClick={handleSaveDraft} disabled={loading || saving || !apiReady || !draftChanged || !editedArticle.trim() || !result.article_id}>
+                            <Save size={16} />
+                            保存版本
+                          </button>
                         </div>
                       </div>
 
+                      {saveError && <div className="error" role="alert">{saveError}</div>}
                       {exportPath && <p className="success">已导出：{exportPath}</p>}
                       {styleMemoryStatus && <p className="success">{styleMemoryStatus}</p>}
 
-                      <div className="learn-style-panel">
-                        <label>风格学习备注</label>
+                      <details className="learn-style-panel subtle-details">
+                        <summary><ChevronDown size={15} />风格学习备注</summary>
                         <textarea
+                          aria-label="风格学习备注"
                           className="memory-note"
                           value={styleMemoryNote}
                           onChange={e => setStyleMemoryNote(e.target.value)}
                           placeholder="例如：这版开头更像我、语气更自然、结尾更克制"
                           rows={2}
                         />
-                      </div>
+                      </details>
 
                       <textarea
                         ref={articleEditorRef}
                         className="article-editor auto-textarea"
+                        aria-label="草稿正文"
+                        readOnly={saving || loading}
                         value={editedArticle}
                         onChange={e => {
                           setEditedArticle(e.target.value)

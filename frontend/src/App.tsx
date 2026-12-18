@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   CircleAlert,
   ClipboardCheck,
-  FileText,
   Library,
   PenLine,
   RefreshCw,
@@ -41,18 +40,17 @@ const pages: Array<{ id: AppPage; label: string; description: string; icon: Luci
   },
 ]
 
-const resources: Array<{ label: string; icon: LucideIcon; meta: string }> = [
-  { label: '版本记录', icon: Library, meta: 'Local' },
-  { label: 'Markdown 导出', icon: FileText, meta: 'Portable' },
-  { label: '风格记忆', icon: Sparkles, meta: 'BYOK' },
-]
-
 export default function App() {
   const [activePage, setActivePage] = useState<AppPage>('write')
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
   const [writingSeed, setWritingSeed] = useState<WritingStudioSeed | null>(null)
   const [assessmentSeed, setAssessmentSeed] = useState<ArticleAssessmentSeed | null>(null)
+  const [libraryArticleId, setLibraryArticleId] = useState('')
   const currentPage = pages.find(page => page.id === activePage) || pages[0]
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [activePage])
 
   const checkApiStatus = useCallback(() => {
     setApiStatus(current => (current === 'online' ? current : 'checking'))
@@ -107,6 +105,7 @@ export default function App() {
               <button
                 key={page.id}
                 className={active ? 'sidebar-link active' : 'sidebar-link'}
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActivePage(page.id)}
                 type="button"
               >
@@ -117,28 +116,14 @@ export default function App() {
           })}
         </nav>
 
-        <nav className="sidebar-nav secondary-nav" aria-label="资源">
-          <span className="nav-kicker">资源</span>
-          {resources.map(item => {
-            const Icon = item.icon
-            return (
-              <div key={item.label} className="sidebar-link muted-link static-link">
-                <Icon size={16} />
-                <span>{item.label}</span>
-                <small>{item.meta}</small>
-              </div>
-            )
-          })}
-        </nav>
-
         <div className="sidebar-footer">
           <div className="sidebar-note">
             <span>
               <Server size={15} />
             </span>
             <div>
-              <b>Self-hosted workspace</b>
-              <small>Keys stay in backend/.env</small>
+              <b>自托管工作台</b>
+              <small>文章与素材保存在后端</small>
             </div>
           </div>
         </div>
@@ -153,33 +138,44 @@ export default function App() {
 
           <div className="topbar-actions">
             <StatusPill status={apiStatus} onRefresh={checkApiStatus} />
-            <span className={`mode-chip ${apiStatus === 'online' ? 'online' : 'offline'}`}>
+            {apiStatus === 'online' && <span className="mode-chip online">
               <Sparkles size={15} />
-              {apiStatus === 'online' ? 'Demo ready' : 'Demo needs backend'}
-            </span>
+              Demo 可用
+            </span>}
           </div>
         </header>
 
         <div className="app-content">
-          {activePage === 'write' ? (
+          <div hidden={activePage !== 'write'}>
             <WritingStudio
+              onOpenArticle={id => {
+                setLibraryArticleId(id)
+                setActivePage('library')
+              }}
+              active={activePage === 'write'}
               apiStatus={apiStatus}
               initialSeed={writingSeed}
               onSeedConsumed={() => setWritingSeed(null)}
             />
-          ) : activePage === 'assess' ? (
+          </div>
+          <div hidden={activePage !== 'assess'}>
             <ArticleAssessmentPage
+              active={activePage === 'assess'}
               apiStatus={apiStatus}
               initialSeed={assessmentSeed}
               onSeedConsumed={() => setAssessmentSeed(null)}
             />
-          ) : (
+          </div>
+          <div hidden={activePage !== 'library'}>
             <LibraryWorkspace
+              requestedArticle={libraryArticleId}
+              onRequestHandled={() => setLibraryArticleId('')}
+              active={activePage === 'library'}
               apiStatus={apiStatus}
               onUseMaterial={openWritingWithSeed}
               onAssessArticle={openAssessmentWithSeed}
             />
-          )}
+          </div>
         </div>
       </div>
     </div>

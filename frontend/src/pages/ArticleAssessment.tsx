@@ -70,12 +70,13 @@ const demoAssessment = {
 }
 
 interface ArticleAssessmentPageProps {
+  active: boolean
   apiStatus: ApiStatus
   initialSeed?: ArticleAssessmentSeed | null
   onSeedConsumed?: () => void
 }
 
-export default function ArticleAssessmentPage({ apiStatus, initialSeed, onSeedConsumed }: ArticleAssessmentPageProps) {
+export default function ArticleAssessmentPage({ active, apiStatus, initialSeed, onSeedConsumed }: ArticleAssessmentPageProps) {
   const [title, setTitle] = useState('')
   const [selectedTitle, setSelectedTitle] = useState('')
   const [content, setContent] = useState('')
@@ -96,46 +97,54 @@ export default function ArticleAssessmentPage({ apiStatus, initialSeed, onSeedCo
   const appliedSeedRef = useRef('')
 
   useEffect(() => {
-    let active = true
+    if (!active) return
+    let mounted = true
 
     getStyleMemory()
       .then(data => {
-        if (active) setStyleMemory(data)
+        if (mounted) setStyleMemory(data)
       })
       .catch(() => {
-        if (active) setStyleMemory(null)
+        if (mounted) setStyleMemory(null)
       })
 
     getModelOptions()
       .then(data => {
-        if (active) setModelOptions(data.models || [])
+        if (mounted) setModelOptions(data.models || [])
       })
       .catch(() => {
-        if (active) setModelOptions([])
+        if (mounted) setModelOptions([])
       })
 
     return () => {
-      active = false
+      mounted = false
     }
-  }, [])
+  }, [active])
 
   useEffect(() => {
-    resizeTextarea(articleInputRef.current)
-  }, [content])
+    if (active) resizeTextarea(articleInputRef.current)
+  }, [active, content])
 
   useEffect(() => {
     if (!initialSeed || appliedSeedRef.current === initialSeed.id) return
 
     appliedSeedRef.current = initialSeed.id
+    onSeedConsumed?.()
+    if (loading || styleMemoryLoading) {
+      setError('当前操作尚未完成，请稍后从作品库重新送入文章。')
+      return
+    }
+    if ((title || content) && (title !== initialSeed.title || content !== initialSeed.content)
+      && !window.confirm('用作品库中的文章替换当前体检内容？')) return
     setTitle(initialSeed.title)
     setSelectedTitle(initialSeed.title)
     setContent(initialSeed.content)
     setTargetReader(initialSeed.targetReader || targetReader)
     setResult(null)
+    setStyleMemoryNote('')
     setStyleMemoryStatus('')
     setError('')
-    onSeedConsumed?.()
-  }, [initialSeed, onSeedConsumed, targetReader])
+  }, [initialSeed, onSeedConsumed, targetReader, title, content, loading, styleMemoryLoading])
 
   async function handleAssess() {
     if (!apiReady) {

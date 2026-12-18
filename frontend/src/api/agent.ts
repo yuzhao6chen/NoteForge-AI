@@ -343,14 +343,14 @@ export function assessDemoArticle(payload: ArticleAssessmentRequest) {
 }
 
 export function exportArticle(articleId: string) {
-  return postJson<{path: string}>(`/api/articles/${articleId}/export`, {})
+  return postJson<{path: string}>(`/api/articles/${encodeURIComponent(articleId)}/export`, {})
 }
 
 export function exportArticleContent(
   articleId: string,
   payload: { title: string; content: string; platform: string; outline?: string; status?: string },
 ) {
-  return postJson<{path: string}>(`/api/articles/${articleId}/export-content`, payload)
+  return postJson<{path: string}>(`/api/articles/${encodeURIComponent(articleId)}/export-content`, payload)
 }
 
 export interface StyleMemory {

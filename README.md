@@ -28,6 +28,11 @@
   <img alt="NoteForge-AI writing workspace" src="frontend/public/noteforge-writing-studio.png" />
 </p>
 
+<details>
+  <summary>See the library and version comparison</summary>
+  <img alt="Comparing an earlier draft with a revision in the library" src="frontend/public/noteforge-library.png" />
+</details>
+
 NoteForge-AI is a self-hosted writing workspace for people who read, take notes, and publish long-form ideas. It turns messy notes, excerpts, and half-formed thoughts into a visible writing pipeline: material parsing, idea clarification, optional web research, topic generation, outline drafting, article writing, quality review, fact-risk review, revision, title generation, and Markdown export.
 
 The project is intentionally not a "one-click content farm". Its goal is to let AI handle the heavy first pass while keeping the author's thinking, judgment, and voice in the loop.
@@ -38,6 +43,7 @@ The project is intentionally not a "one-click content farm". Its goal is to let 
 | --- | --- |
 | `写草稿` writing workspace | Paste messy reading notes and watch the pipeline turn them into topic angles, an outline, a draft, review signals, and exportable Markdown. |
 | `体检文章` assessment workspace | Paste a finished article and get a publish / revise / hold gate, title candidates, rewrite suggestions, and fact-risk review. |
+| `作品库` library | Search articles and notes, compare revisions, download Markdown, and send drafts for assessment. |
 | Local demo endpoints | Explore the product flow before adding an API key. |
 | OpenAI-compatible provider setup | Bring your own OpenAI, DeepSeek, Qwen, or gateway key without changing the app code. |
 | Style memory | Let final drafts update a lightweight local writing profile that can influence later edits. |
@@ -203,6 +209,12 @@ http://localhost:5173
 
 For the shortest path, paste notes into `写草稿`, keep the optional settings collapsed, and click `生成草稿`. Use `体检文章` when you already have a complete draft and only want publishing feedback.
 
+### Revisit a draft
+
+Generated drafts go straight to the library. After editing, click `保存版本` to save a revision, then `已存入作品库` to open the article. Choose `版本对比` to compare lines. Loading a revision with `载入此版本` puts it in the editor. Save it as a new version when ready. The first edit of an older article also preserves its original text.
+
+Switching workspaces keeps pending edits in memory. Save before reloading or closing the tab. Back up the entire storage directory, including `backend/storage/article_versions/` in the default configuration. Concurrent edit protection assumes a single backend process.
+
 ## Demo Mode
 
 You can explore the end-to-end UX without any model key:
@@ -251,7 +263,7 @@ frontend/
   src/
     api/          REST client and TypeScript types
     components/   Reusable UI panels
-    pages/        Writing workspace and article assessment
+    pages/        Writing, article assessment, and library
 
 examples/         Sample notes, articles, and demo output
 docs/             Architecture figures and generated docs
@@ -274,7 +286,6 @@ The GitHub Actions workflow runs both checks on pull requests and pushes.
 
 - Online hosted demo with preloaded examples.
 - Streaming progress updates during long model runs.
-- Article version history and diff view.
 - Stronger citation tracking and source verification.
 - More publishing templates beyond WeChat and blogs.
 - Background job queue for long-running workflows.

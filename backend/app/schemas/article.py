@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from pydantic import Field
+from pydantic import Field, field_validator
 from typing import Optional
 
 
@@ -35,6 +35,14 @@ class ArticleSaveRequest(BaseModel):
     outline: str = ""
     status: str = "edited"
     change_note: str = Field(default="manual edit", max_length=255)
+    expected_version_count: Optional[int] = Field(default=None, ge=0)
+
+    @field_validator("title", "content")
+    @classmethod
+    def reject_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("标题和正文不能为空")
+        return value
 
 
 class ArticleRead(BaseModel):

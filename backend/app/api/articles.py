@@ -32,6 +32,7 @@ def update_article(article_id: str, payload: ArticleSaveRequest):
             outline=payload.outline,
             status=payload.status,
             change_note=payload.change_note,
+            expected_version_count=payload.expected_version_count,
         )
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Article not found")

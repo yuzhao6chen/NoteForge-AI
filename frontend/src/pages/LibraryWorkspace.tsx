@@ -1,556 +1,420 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  BookOpen,
-  Check,
-  ClipboardCheck,
-  Copy,
-  FileText,
-  GitCompare,
-  Library,
-  RefreshCw,
-  RotateCcw,
-  Save,
-  Send,
+  BookOpen, Check, ChevronDown, ClipboardCheck, Copy, Download, FileText, GitCompare,
+  Library, PenLine, RefreshCw, RotateCcw, Save, Search, Send,
 } from 'lucide-react'
 import type { ApiStatus } from '../App'
 import {
-  ArticleSummary,
-  ArticleVersion,
-  getArticle,
-  getArticleVersion,
-  getMaterial,
-  listArticles,
-  listArticleVersions,
-  listMaterials,
-  MaterialSummary,
-  saveArticle,
-  StoredArticle,
-  StoredMaterial,
+  ArticleSummary, ArticleVersion, getArticle, getArticleVersion, getMaterial, listArticles,
+  listArticleVersions, listMaterials, MaterialSummary, saveArticle, StoredArticle, StoredMaterial,
 } from '../api/library'
 import type { ArticleAssessmentSeed, WritingStudioSeed } from '../types/workspace'
+import { useUnsavedChanges } from '../utils/useUnsavedChanges'
 
 type LibraryMode = 'articles' | 'materials'
 type CopyState = 'idle' | 'copied' | 'failed'
-type DiffKind = 'same' | 'added' | 'removed'
+type Draft = Pick<StoredArticle, 'title' | 'platform' | 'status' | 'outline' | 'body_content'>
 
 interface DiffRow {
-  kind: DiffKind
+  kind: 'same' | 'added' | 'removed'
   text: string
 }
 
+const statusLabels: Record<string, string> = { draft: '草稿', edited: '已编辑', final: '定稿', demo: 'Demo' }
+const platformLabels: Record<string, string> = { wechat: '公众号', blog: '博客' }
+
 interface LibraryWorkspaceProps {
+  active: boolean
+  requestedArticle: string
+  onRequestHandled: () => void
   apiStatus: ApiStatus
   onUseMaterial: (seed: WritingStudioSeed) => void
   onAssessArticle: (seed: ArticleAssessmentSeed) => void
 }
 
+function differs(a: Draft, b: Draft) {
+  return a.title !== b.title || a.platform !== b.platform || a.status !== b.status ||
+    (a.outline || '') !== (b.outline || '') || a.body_content !== b.body_content
+}
+
+function downloadDraft(draft: Draft) {
+  const file = new Blob([`# ${draft.title.trim()}\n\n${draft.body_content}`], { type: 'text/markdown;charset=utf-8' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = (draft.title.trim().replace(/[\\/:*?"<>|]/g, '_').slice(0, 80) || '未命名文章') + '.md'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
 export default function LibraryWorkspace({
-  apiStatus,
-  onUseMaterial,
-  onAssessArticle,
+  active, apiStatus, requestedArticle, onRequestHandled, onUseMaterial, onAssessArticle,
 }: LibraryWorkspaceProps) {
   const [mode, setMode] = useState<LibraryMode>('articles')
+  const [query, setQuery] = useState('')
   const [articles, setArticles] = useState<ArticleSummary[]>([])
   const [materials, setMaterials] = useState<MaterialSummary[]>([])
   const [article, setArticle] = useState<StoredArticle | null>(null)
   const [material, setMaterial] = useState<StoredMaterial | null>(null)
-  const [versions, setVersions] = useState<ArticleVersion[]>([])
-  const [selectedVersionNo, setSelectedVersionNo] = useState<number | ''>('')
-  const [selectedVersion, setSelectedVersion] = useState<ArticleVersion | null>(null)
-  const [title, setTitle] = useState('')
-  const [platform, setPlatform] = useState('wechat')
-  const [status, setStatus] = useState('edited')
-  const [outline, setOutline] = useState('')
-  const [body, setBody] = useState('')
-  const [changeNote, setChangeNote] = useState('继续编辑')
-  const [loading, setLoading] = useState(false)
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [changeNote, setChangeNote] = useState('')
+  const [comparing, setComparing] = useState(false)
+  const [busy, setBusy] = useState<'loading' | 'saving' | null>(null)
   const [error, setError] = useState('')
-  const [saveStatus, setSaveStatus] = useState('')
   const [copyState, setCopyState] = useState<CopyState>('idle')
 
   const apiReady = apiStatus === 'online'
-  const dirty = Boolean(article && (
-    title !== article.title ||
-    platform !== article.platform ||
-    status !== article.status ||
-    outline !== (article.outline || '') ||
-    body !== article.body_content
-  ))
-
-  const diffRows = useMemo(() => {
-    if (!selectedVersion?.body_content) return []
-    return buildLineDiff(selectedVersion.body_content, body)
-  }, [body, selectedVersion])
+  const dirty = Boolean(article && draft && differs(article, draft))
+  const canSave = !busy && apiReady && dirty && Boolean(draft?.title.trim() && draft.body_content.trim())
+  const keyword = query.trim().toLowerCase()
+  const matches = (item: ArticleSummary | MaterialSummary) => [
+    item.title, item.preview, 'status' in item ? statusLabels[item.status] : item.source_name,
+  ].some(field => field?.toLowerCase().includes(keyword))
+  const visibleItems = (mode === 'articles' ? articles : materials).filter(matches)
+  useUnsavedChanges(dirty)
 
   useEffect(() => {
-    if (!apiReady) return
-    void refreshLibrary()
-  }, [apiReady])
+    if (active && apiReady && !busy && !requestedArticle) void refreshLibrary(false)
+  }, [active, apiReady])
 
-  async function refreshLibrary() {
-    if (!apiReady) return
+  useEffect(() => {
+    if (!active || !apiReady || busy || !requestedArticle) return
+    onRequestHandled()
+    if (dirty && (article?.id === requestedArticle || !confirmDiscard())) return
+    setQuery('')
+    void refreshLibrary(false, requestedArticle)
+  }, [active, apiReady, busy, requestedArticle, onRequestHandled])
+
+  function loadDraft(value: Draft | null, note = '') {
+    setDraft(value)
+    setChangeNote(note)
+    setComparing(false)
     setError('')
-    setLoading(true)
+  }
+
+  function confirmDiscard() {
+    return !dirty || window.confirm('当前文章有未保存的修改，确定放弃这些修改？')
+  }
+
+  async function readSelection(nextMode: LibraryMode, id?: string) {
+    const nextArticle = nextMode === 'articles' && id ? await getArticle(id) : null
+    const nextMaterial = nextMode === 'materials' && id ? await getMaterial(id) : null
+    setMode(nextMode)
+    setArticle(nextArticle)
+    setMaterial(nextMaterial)
+    setCopyState('idle')
+    loadDraft(nextArticle)
+  }
+
+  async function refreshLibrary(manual: boolean, targetId?: string) {
+    if (!apiReady || busy || (manual && !confirmDiscard())) return
+    setBusy('loading')
+    setError('')
     try {
-      const [nextArticles, nextMaterials] = await Promise.all([
-        listArticles(),
-        listMaterials(),
-      ])
+      const [nextArticles, nextMaterials] = await Promise.all([listArticles(), listMaterials()])
       setArticles(nextArticles)
       setMaterials(nextMaterials)
-
-      if (!article && nextArticles.length) {
-        await openArticle(nextArticles[0].id)
-      } else if (!material && nextMaterials.length && mode === 'materials') {
-        await openMaterial(nextMaterials[0].id)
+      if (targetId) {
+        await readSelection('articles', targetId)
+        return
       }
+      // Returning from another workspace must never replace a pending edit.
+      if (!manual && dirty) return
+      const items = mode === 'articles' ? nextArticles : nextMaterials
+      const id = article?.id || material?.id
+      await readSelection(mode, items.find(item => item.id === id)?.id || items[0]?.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : '读取作品库失败')
     } finally {
-      setLoading(false)
+      setBusy(null)
     }
   }
 
-  async function openArticle(articleId: string) {
-    if (!apiReady) return
-    setMode('articles')
+  async function selectItem(nextMode: LibraryMode, id?: string) {
+    if (!apiReady || busy || (mode === nextMode && (!id || id === article?.id || id === material?.id))) return
+    if (!confirmDiscard()) return
+    setBusy('loading')
     setError('')
-    setSaveStatus('')
-    setDetailLoading(true)
     try {
-      const nextArticle = await getArticle(articleId)
-      const nextVersions = await listArticleVersions(articleId)
-      setArticle(nextArticle)
-      setMaterial(null)
-      setTitle(nextArticle.title)
-      setPlatform(nextArticle.platform || 'wechat')
-      setStatus(nextArticle.status || 'edited')
-      setOutline(nextArticle.outline || '')
-      setBody(nextArticle.body_content || '')
-      setVersions(nextVersions)
-
-      if (nextVersions.length) {
-        await openVersion(articleId, nextVersions[0].version_no)
-      } else {
-        setSelectedVersionNo('')
-        setSelectedVersion(null)
-      }
+      const items = nextMode === 'articles' ? articles : materials
+      await readSelection(nextMode, id || items[0]?.id)
+      if (mode !== nextMode) setQuery('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '读取文章失败')
+      setError(e instanceof Error ? e.message : '无法打开所选内容')
     } finally {
-      setDetailLoading(false)
-    }
-  }
-
-  async function openMaterial(materialId: string) {
-    if (!apiReady) return
-    setMode('materials')
-    setError('')
-    setSaveStatus('')
-    setDetailLoading(true)
-    try {
-      const nextMaterial = await getMaterial(materialId)
-      setMaterial(nextMaterial)
-      setArticle(null)
-      setVersions([])
-      setSelectedVersionNo('')
-      setSelectedVersion(null)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '读取素材失败')
-    } finally {
-      setDetailLoading(false)
-    }
-  }
-
-  async function openVersion(articleId: string, versionNo: number) {
-    try {
-      const version = await getArticleVersion(articleId, versionNo)
-      setSelectedVersion(version)
-      setSelectedVersionNo(versionNo)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '读取版本失败')
+      setBusy(null)
     }
   }
 
   async function handleSaveArticle() {
-    if (!article || !apiReady) return
+    if (!article || !draft || !canSave) return
     setError('')
-    setSaveStatus('')
-    setSaving(true)
+    setBusy('saving')
     try {
       const saved = await saveArticle(article.id, {
-        title,
-        content: body,
-        platform,
-        outline,
-        status,
-        change_note: changeNote.trim() || '继续编辑',
+        title: draft.title.trim(),
+        content: draft.body_content,
+        platform: draft.platform,
+        outline: draft.outline,
+        status: draft.status,
+        change_note: changeNote.trim() || '手动修订',
+        expected_version_count: article.version_count,
       })
       setArticle(saved)
-      setSaveStatus(`已保存为版本 v${saved.saved_version?.version_no ?? saved.version_count}`)
-      setChangeNote('继续编辑')
-
-      const [nextArticles, nextVersions] = await Promise.all([
-        listArticles(),
-        listArticleVersions(saved.id),
-      ])
-      setArticles(nextArticles)
-      setVersions(nextVersions)
-      if (saved.saved_version?.version_no) {
-        await openVersion(saved.id, saved.saved_version.version_no)
-      }
+      setArticles(current => [saved, ...current.filter(item => item.id !== saved.id)])
+      loadDraft(saved)
     } catch (e) {
       setError(e instanceof Error ? e.message : '保存文章失败')
     } finally {
-      setSaving(false)
+      setBusy(null)
     }
-  }
-
-  function handleResetArticle() {
-    if (!article) return
-    setTitle(article.title)
-    setPlatform(article.platform || 'wechat')
-    setStatus(article.status || 'edited')
-    setOutline(article.outline || '')
-    setBody(article.body_content || '')
-    setSaveStatus('')
-  }
-
-  function handleAssessArticle() {
-    if (!article) return
-    onAssessArticle({
-      id: `library-article-${article.id}-${Date.now()}`,
-      title,
-      content: body,
-      targetReader: '公众号读者',
-    })
   }
 
   function handleUseMaterial() {
     if (!material) return
-    const sourceName = String(material.metadata?.source_name || material.source_name || '')
     onUseMaterial({
       id: `library-material-${material.id}-${Date.now()}`,
       materialTitle: material.title,
-      sourceName,
-      content: material.body_content || material.content,
+      sourceName: material.source_name,
+      content: material.body_content,
     })
   }
 
   async function handleCopyBody() {
-    const text = article ? body : material?.body_content || ''
+    const text = draft?.body_content || material?.body_content || ''
     if (!text.trim()) return
     try {
       await navigator.clipboard.writeText(text)
       setCopyState('copied')
-      window.setTimeout(() => setCopyState('idle'), 1600)
     } catch {
       setCopyState('failed')
-      window.setTimeout(() => setCopyState('idle'), 1800)
+    } finally {
+      window.setTimeout(() => setCopyState('idle'), 1600)
     }
   }
 
   return (
-    <main className={loading || detailLoading || saving ? 'studio-shell library-shell is-loading' : 'studio-shell library-shell'}>
-      {error && <div className="error">{error}</div>}
-
+    <main className={`studio-shell library-shell${busy ? ' is-loading' : ''}`}>
       <section className="compose-section library-index">
-        <div className="section-heading">
-          <div>
-            <span className="eyebrow">Library</span>
-            <h2>作品库</h2>
-            <p>沉淀生成过的草稿和素材，回来继续编辑、对比版本，或者送去体检。</p>
-          </div>
-          <div className="heading-actions">
-            <button className="secondary" onClick={refreshLibrary} disabled={!apiReady || loading}>
-              <RefreshCw size={18} />
-              刷新
-            </button>
-          </div>
+        <div className="library-heading">
+          <h2>作品库</h2>
+          <button className="secondary compact" onClick={() => refreshLibrary(true)} disabled={!apiReady || !!busy}>
+            <RefreshCw size={14} />刷新
+          </button>
         </div>
-
         <div className="tabs library-tabs" aria-label="作品库类型">
-          <button className={mode === 'articles' ? 'active' : ''} onClick={() => setMode('articles')}>
-            文章
+          <button className={mode === 'articles' ? 'active' : ''} onClick={() => selectItem('articles')} disabled={!!busy || !apiReady}>
+            文章 {articles.length}
           </button>
-          <button className={mode === 'materials' ? 'active' : ''} onClick={() => setMode('materials')}>
-            素材
+          <button className={mode === 'materials' ? 'active' : ''} onClick={() => selectItem('materials')} disabled={!!busy || !apiReady}>
+            素材 {materials.length}
           </button>
         </div>
+        <div className="library-search">
+          <Search size={16} />
+          <input aria-label="搜索作品库" type="search" placeholder={mode === 'articles' ? '搜索标题、摘要或状态' : '搜索标题、摘要或来源'}
+            value={query} onChange={e => setQuery(e.target.value)} />
+        </div>
 
-        {mode === 'articles' ? (
-          <div className="library-list">
-            {articles.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                className={article?.id === item.id ? 'library-list-item active' : 'library-list-item'}
-                onClick={() => openArticle(item.id)}
-              >
-                <FileText size={17} />
+        <div className="library-list">
+          {visibleItems.map(item => {
+            const selected = item.id === (article?.id || material?.id)
+            const isArticle = 'status' in item
+            return (
+              <button key={item.id} type="button" aria-pressed={selected} disabled={!apiReady || !!busy}
+                className={selected ? 'library-list-item active' : 'library-list-item'} onClick={() => selectItem(mode, item.id)}>
+                {isArticle ? <FileText size={16} /> : <BookOpen size={16} />}
                 <span>
-                  <b>{item.title}</b>
-                  <small>{item.status} · {item.version_count || 0} 个版本 · {item.updated_at || item.created_at}</small>
+                  <b title={item.title}>{item.title}</b>
                   {item.preview && <em>{item.preview}</em>}
+                  <small>
+                    {isArticle ? `${statusLabels[item.status] || item.status} · ${item.version_count || 0} 个版本` : item.source_name || item.source_type || '素材'}
+                    {' · '}{(isArticle ? item.updated_at : item.created_at)?.slice(0, 16)}
+                  </small>
                 </span>
               </button>
-            ))}
-            {!articles.length && <p className="muted library-empty-note">还没有保存过文章。先去“写草稿”生成一篇，作品库就会出现它。</p>}
-          </div>
-        ) : (
-          <div className="library-list">
-            {materials.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                className={material?.id === item.id ? 'library-list-item active' : 'library-list-item'}
-                onClick={() => openMaterial(item.id)}
-              >
-                <BookOpen size={17} />
-                <span>
-                  <b>{item.title}</b>
-                  <small>{item.source_name || item.source_type || '素材'} · {item.created_at}</small>
-                  {item.preview && <em>{item.preview}</em>}
-                </span>
-              </button>
-            ))}
-            {!materials.length && <p className="muted library-empty-note">还没有保存过素材。生成草稿时输入的原始素材会沉淀在这里。</p>}
-          </div>
-        )}
+            )
+          })}
+          {!visibleItems.length && <p className="muted library-empty-note">
+            {!apiReady ? '连接后端后可读取作品库。' : busy ? '正在读取…' : keyword ? '没有匹配的结果，请换个关键词。' :
+              mode === 'articles' ? '生成草稿后，文章会保存在这里。' : '生成草稿后，原始素材会保存在这里。'}
+          </p>}
+        </div>
       </section>
 
-      {article ? (
-        <ArticleLibraryDetail
-          article={article}
-          title={title}
-          platform={platform}
-          status={status}
-          outline={outline}
-          body={body}
-          changeNote={changeNote}
-          versions={versions}
-          selectedVersionNo={selectedVersionNo}
-          selectedVersion={selectedVersion}
-          diffRows={diffRows}
-          dirty={dirty}
-          saving={saving}
-          saveStatus={saveStatus}
-          copyState={copyState}
-          onTitleChange={setTitle}
-          onPlatformChange={setPlatform}
-          onStatusChange={setStatus}
-          onOutlineChange={setOutline}
-          onBodyChange={setBody}
-          onChangeNoteChange={setChangeNote}
-          onSave={handleSaveArticle}
-          onReset={handleResetArticle}
-          onAssess={handleAssessArticle}
-          onCopy={handleCopyBody}
-          onSelectVersion={versionNo => openVersion(article.id, versionNo)}
-        />
-      ) : material ? (
-        <MaterialLibraryDetail
-          material={material}
-          copyState={copyState}
-          onCopy={handleCopyBody}
-          onUseMaterial={handleUseMaterial}
-        />
-      ) : (
-        <section className="empty-state library-empty-state">
-          <div>
-            <Library size={28} />
-            <h2>等待选择</h2>
-            <p>从左侧选择一篇文章或一份素材，继续编辑、查看版本，或者把它送回写作流程。</p>
-          </div>
-        </section>
-      )}
+      <div className="library-detail">
+        {error && <div className="error" role="alert">{error}</div>}
+        {article && draft ? (
+          <fieldset className="content-section library-editor" disabled={!!busy}>
+            <div className="library-heading">
+              <div className="document-status" role="status">
+                <span className={dirty ? 'pending' : ''}>
+                  {dirty ? <PenLine size={14} /> : <Check size={14} />}
+                  {busy === 'saving' ? '保存中…' : dirty ? '未保存' : '已保存'}
+                </span>
+                {article.version_count > 0 && <b>v{article.version_count}</b>}
+                <span>{draft.body_content.length} 字符</span>
+              </div>
+              <div className="draft-actions">
+                <button className="secondary compact" onClick={handleCopyBody} disabled={!draft.body_content.trim()}>
+                  {copyState === 'copied' ? <Check size={15} /> : <Copy size={15} />}
+                  {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制'}
+                </button>
+                <button className="secondary compact" onClick={() => downloadDraft(draft)} disabled={!draft.body_content.trim()}>
+                  <Download size={15} />下载 .md
+                </button>
+                <button className="secondary compact" disabled={!draft.body_content.trim()} onClick={() => onAssessArticle({
+                  id: `library-article-${article.id}-${Date.now()}`,
+                  title: draft.title, content: draft.body_content,
+                })}>
+                  <ClipboardCheck size={15} />送去体检
+                </button>
+              </div>
+            </div>
+            <textarea aria-label="文章标题" className="library-title" placeholder="输入文章标题" value={draft.title}
+              rows={1} maxLength={200} onChange={e => setDraft({ ...draft, title: e.target.value.replace(/\n/g, ' ') })} />
+            <div className="library-toolbar">
+              <div className="tabs library-tabs" aria-label="编辑视图">
+                <button className={!comparing ? 'active' : ''} onClick={() => setComparing(false)}><PenLine size={15} />编辑正文</button>
+                <button className={comparing ? 'active' : ''} onClick={() => setComparing(true)}><GitCompare size={15} />版本对比</button>
+              </div>
+              <div className="library-settings">
+                <select aria-label="平台" value={draft.platform} onChange={e => setDraft({ ...draft, platform: e.target.value })}>
+                  {Object.entries(platformLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                <select aria-label="状态" value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value })}>
+                  {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </div>
+            </div>
+            {comparing ? (
+              <VersionHistory article={article} draft={draft} onRestore={version => {
+                if (confirmDiscard()) loadDraft(version, `恢复自 v${version.version_no}`)
+              }} />
+            ) : (
+              <>
+                <details className="subtle-details library-outline" key={article.id}>
+                  <summary><ChevronDown size={15} />文章大纲</summary>
+                  <textarea aria-label="文章大纲" value={draft.outline || ''} rows={5}
+                    onChange={e => setDraft({ ...draft, outline: e.target.value })} />
+                </details>
+                <textarea aria-label="文章正文" className="article-editor library-article-editor" value={draft.body_content}
+                  onChange={e => setDraft({ ...draft, body_content: e.target.value })} />
+              </>
+            )}
+            <div className="library-save">
+              <input aria-label="版本说明" placeholder="版本说明（选填）" maxLength={255} value={changeNote} onChange={e => setChangeNote(e.target.value)} />
+              <button className="secondary" disabled={!dirty} onClick={() => { if (confirmDiscard()) loadDraft(article) }}>
+                <RotateCcw size={16} />撤销修改
+              </button>
+              <button className="primary" onClick={handleSaveArticle} disabled={!canSave}>
+                <Save size={16} />保存版本
+              </button>
+            </div>
+            {dirty && (!draft.title.trim() || !draft.body_content.trim()) && <p className="muted">请补全标题和正文再保存。</p>}
+          </fieldset>
+        ) : material ? (
+          <MaterialLibraryDetail material={material} copyState={copyState} onCopy={handleCopyBody} onUseMaterial={handleUseMaterial} />
+        ) : (
+          <section className="empty-state library-empty-state">
+            <div>
+              <Library size={28} />
+              <h2>{busy ? '正在读取作品…' : '还没有打开作品'}</h2>
+              <p>选择文章继续编辑，或选择素材开始写作。</p>
+            </div>
+          </section>
+        )}
+      </div>
     </main>
   )
 }
 
-function ArticleLibraryDetail({
-  article,
-  title,
-  platform,
-  status,
-  outline,
-  body,
-  changeNote,
-  versions,
-  selectedVersionNo,
-  selectedVersion,
-  diffRows,
-  dirty,
-  saving,
-  saveStatus,
-  copyState,
-  onTitleChange,
-  onPlatformChange,
-  onStatusChange,
-  onOutlineChange,
-  onBodyChange,
-  onChangeNoteChange,
-  onSave,
-  onReset,
-  onAssess,
-  onCopy,
-  onSelectVersion,
-}: {
+function VersionHistory({ article, draft, onRestore }: {
   article: StoredArticle
-  title: string
-  platform: string
-  status: string
-  outline: string
-  body: string
-  changeNote: string
-  versions: ArticleVersion[]
-  selectedVersionNo: number | ''
-  selectedVersion: ArticleVersion | null
-  diffRows: DiffRow[]
-  dirty: boolean
-  saving: boolean
-  saveStatus: string
-  copyState: CopyState
-  onTitleChange: (value: string) => void
-  onPlatformChange: (value: string) => void
-  onStatusChange: (value: string) => void
-  onOutlineChange: (value: string) => void
-  onBodyChange: (value: string) => void
-  onChangeNoteChange: (value: string) => void
-  onSave: () => void
-  onReset: () => void
-  onAssess: () => void
-  onCopy: () => void
-  onSelectVersion: (versionNo: number) => void
+  draft: Draft
+  onRestore: (version: ArticleVersion & Draft) => void
 }) {
+  const [versions, setVersions] = useState<ArticleVersion[]>([])
+  const [versionNo, setVersionNo] = useState<number>()
+  const [selected, setSelected] = useState<ArticleVersion | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    listArticleVersions(article.id).then(items => {
+      if (cancelled) return
+      setVersions(items)
+      const previous = differs(article, draft) ? items[0] : items[1] || items[0]
+      setVersionNo(previous?.version_no)
+    }).catch(e => {
+      if (!cancelled) setError(e instanceof Error ? e.message : '读取版本失败')
+    })
+    return () => { cancelled = true }
+  }, [article.id])
+
+  useEffect(() => {
+    if (!versionNo) return
+    let cancelled = false
+    setError('')
+    getArticleVersion(article.id, versionNo).then(item => {
+      if (!cancelled) setSelected(item)
+    }).catch(e => {
+      if (!cancelled) setError(e instanceof Error ? e.message : '读取版本失败')
+    })
+    return () => { cancelled = true }
+  }, [article.id, versionNo])
+
+  const rows = useMemo(() => buildLineDiff(selected?.body_content || '', draft.body_content), [selected, draft.body_content])
+  if (!article.version_count) return <p className="muted">这篇文章还没有历史版本。首次保存修改时将同时保留原稿。</p>
+  const version = selected?.body_content !== undefined ? { ...selected, body_content: selected.body_content } : null
+  const added = rows?.filter(row => row.kind === 'added').length
+  const removed = rows?.filter(row => row.kind === 'removed').length
+
   return (
-    <div className="library-detail">
-      <section className="result-summary library-summary">
-        <div className="result-title-block">
-          <span className="eyebrow">Article</span>
-          <h2>{article.title}</h2>
-          <p>{article.preview || '这篇文章还没有预览内容。'}</p>
-        </div>
-        <div className="metric-grid">
-          <LibraryMetric label="状态" value={status || '-'} />
-          <LibraryMetric label="平台" value={platform || '-'} />
-          <LibraryMetric label="版本" value={String(versions.length)} />
-          <LibraryMetric label="字数" value={String(body.length)} />
-        </div>
-        {saveStatus && <p className="success">{saveStatus}</p>}
-      </section>
-
-      <section className="content-section library-editor">
-        <div className="section-heading compact-heading">
-          <div>
-            <h2>继续编辑</h2>
-            <p className="muted">{dirty ? '有未保存修改，保存后会生成一个新版本。' : '当前内容已和最近读取的文章保持一致。'}</p>
+    <section className="version-section">
+      <div className="version-picker">
+        <select aria-label="对比版本" value={versionNo ?? ''} onChange={e => {
+          setSelected(null)
+          setVersionNo(Number(e.target.value))
+        }}>
+          {versions.map(item => (
+            <option key={item.version_id} value={item.version_no}>
+              v{item.version_no} · {item.change_note || '未填写说明'} · {item.created_at}
+            </option>
+          ))}
+        </select>
+        <button className="secondary" disabled={!version || !differs(version, draft)}
+          onClick={() => version && onRestore(version)}><RotateCcw size={15} />载入此版本</button>
+      </div>
+      {error ? <div className="error" role="alert">{error}</div> : !version ? <p className="muted">正在读取版本…</p> : (
+        <>
+          <div className="version-meta">
+            <b>v{version.version_no} → 当前编辑稿</b>
+            {rows && <span>正文新增 {added} 行 · 删除 {removed} 行</span>}
           </div>
-          <div className="draft-actions">
-            <button className="secondary" onClick={onReset} disabled={!dirty}>
-              <RotateCcw size={16} />
-              恢复
-            </button>
-            <button className="secondary" onClick={onCopy} disabled={!body.trim()}>
-              {copyState === 'copied' ? <Check size={16} /> : <Copy size={16} />}
-              {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制'}
-            </button>
-            <button className="secondary" onClick={onAssess} disabled={!body.trim()}>
-              <ClipboardCheck size={16} />
-              送去体检
-            </button>
-            <button className="primary" onClick={onSave} disabled={saving || !body.trim()}>
-              <Save size={16} />
-              {saving ? '保存中...' : '保存版本'}
-            </button>
-          </div>
-        </div>
-
-        <div className="library-form-grid">
-          <div>
-            <label>标题</label>
-            <input value={title} onChange={e => onTitleChange(e.target.value)} />
-          </div>
-          <div>
-            <label>平台</label>
-            <select value={platform} onChange={e => onPlatformChange(e.target.value)}>
-              <option value="wechat">公众号</option>
-              <option value="blog">博客</option>
-            </select>
-          </div>
-          <div>
-            <label>状态</label>
-            <select value={status} onChange={e => onStatusChange(e.target.value)}>
-              <option value="draft">草稿</option>
-              <option value="edited">已编辑</option>
-              <option value="final">定稿</option>
-              <option value="demo">Demo</option>
-            </select>
-          </div>
-          <div>
-            <label>版本说明</label>
-            <input value={changeNote} onChange={e => onChangeNoteChange(e.target.value)} />
-          </div>
-        </div>
-
-        <details className="subtle-details library-outline" open={Boolean(outline)}>
-          <summary>文章大纲</summary>
-          <textarea value={outline} onChange={e => onOutlineChange(e.target.value)} rows={5} />
-        </details>
-
-        <textarea
-          className="article-editor library-article-editor"
-          value={body}
-          onChange={e => onBodyChange(e.target.value)}
-        />
-      </section>
-
-      <section className="content-section version-section">
-        <div className="section-heading compact-heading">
-          <div>
-            <h2>版本对比</h2>
-            <p className="muted">选择一个历史版本，和当前编辑框里的内容做差异对比。</p>
-          </div>
-          <GitCompare size={18} />
-        </div>
-
-        {!!versions.length ? (
-          <>
-            <label>对比版本</label>
-            <select
-              value={selectedVersionNo}
-              onChange={e => onSelectVersion(Number(e.target.value))}
-            >
-              {versions.map(version => (
-                <option key={version.version_id} value={version.version_no}>
-                  v{version.version_no} · {version.change_note || version.status} · {version.created_at}
-                </option>
-              ))}
-            </select>
-
-            {selectedVersion && (
-              <div className="version-meta">
-                <b>v{selectedVersion.version_no}：{selectedVersion.change_note || '未填写说明'}</b>
-                <span>{selectedVersion.created_at}</span>
-              </div>
-            )}
-
+          {version.title !== draft.title && <p>原标题为「{version.title}」</p>}
+          {version.status !== draft.status && <p>原状态为{statusLabels[version.status] || version.status}</p>}
+          {version.platform !== draft.platform && <p>原平台为{platformLabels[version.platform] || version.platform}</p>}
+          {(version.outline || '') !== (draft.outline || '') && <details className="subtle-details">
+            <summary><ChevronDown size={15} />大纲有变化，查看原大纲</summary>
+            <pre>{version.outline || '无大纲'}</pre>
+          </details>}
+          {!rows ? <details open className="subtle-details">
+            <summary>改动范围较大，展开查看历史正文</summary>
+            <pre>{version.body_content}</pre>
+          </details> : !added && !removed ? <p className="muted">两版正文一致。</p> : (
             <div className="diff-view">
-              {diffRows.map((row, idx) => (
-                <div className={`diff-row ${row.kind}`} key={`${row.kind}-${idx}-${row.text}`}>
-                  <span>{row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ''}</span>
-                  <p>{row.text || ' '}</p>
+              {rows.map((row, idx) => (
+                <div className={`diff-row ${row.kind}`} key={idx}>
+                  <span>{row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ''}</span>
+                  <p>{row.text || (row.kind === 'same' ? '' : ' ')}</p>
                 </div>
               ))}
             </div>
-          </>
-        ) : (
-          <p className="muted">这篇文章还没有版本记录。保存一次后，这里会出现可对比版本。</p>
-        )}
-      </section>
-    </div>
+          )}
+          <p className="muted">载入后可以继续编辑。点击「保存版本」才会生成新版本，历史记录会保留。</p>
+        </>
+      )}
+    </section>
   )
 }
 
@@ -565,10 +429,10 @@ function MaterialLibraryDetail({
   onCopy: () => void
   onUseMaterial: () => void
 }) {
-  const summary = material.preview || String(material.metadata?.summary || material.summary || '这份素材还没有摘要。')
+  const summary = material.summary || material.preview || '这份素材还没有摘要。'
 
   return (
-    <div className="library-detail">
+    <>
       <section className="result-summary library-summary">
         <div className="result-title-block">
           <span className="eyebrow">Material</span>
@@ -576,8 +440,8 @@ function MaterialLibraryDetail({
           <p>{summary}</p>
         </div>
         <div className="metric-grid">
-          <LibraryMetric label="来源" value={String(material.metadata?.source_name || material.source_name || '-')} />
-          <LibraryMetric label="类型" value={String(material.metadata?.source_type || material.source_type || '-')} />
+          <LibraryMetric label="来源" value={material.source_name || '-'} />
+          <LibraryMetric label="类型" value={material.source_type === 'book' ? '书籍' : material.source_type || '-'} />
           <LibraryMetric label="字数" value={String((material.body_content || '').length)} />
           <LibraryMetric label="创建" value={material.created_at || '-'} />
         </div>
@@ -600,9 +464,9 @@ function MaterialLibraryDetail({
             </button>
           </div>
         </div>
-        <pre className="material-reader">{material.body_content || material.content}</pre>
+        <pre className="material-reader">{material.body_content}</pre>
       </section>
-    </div>
+    </>
   )
 }
 
@@ -618,16 +482,20 @@ function LibraryMetric({ label, value }: { label: string; value: string }) {
   )
 }
 
-function buildLineDiff(previous: string, current: string): DiffRow[] {
-  const previousLines = splitLines(previous)
-  const currentLines = splitLines(current)
+function buildLineDiff(previous: string, current: string): DiffRow[] | null {
+  if (previous === current) return []
+  const before = splitLines(previous)
+  const after = splitLines(current)
+  let start = 0
+  let end = 0
+  const common = Math.min(before.length, after.length)
+  while (start < common && before[start] === after[start]) start++
+  while (end < common - start && before[before.length - end - 1] === after[after.length - end - 1]) end++
 
-  if (previousLines.length * currentLines.length > 40000) {
-    return [
-      { kind: 'removed', text: `旧版本较长，已折叠为 ${previousLines.length} 行。` },
-      { kind: 'added', text: `当前版本较长，已折叠为 ${currentLines.length} 行。` },
-    ]
-  }
+  // Only build the LCS matrix for the changed region, even in long articles.
+  const previousLines = before.slice(Math.max(0, start - 2), before.length - end + 2)
+  const currentLines = after.slice(Math.max(0, start - 2), after.length - end + 2)
+  if ((previousLines.length + 1) * (currentLines.length + 1) > 40000) return null
 
   const dp = Array.from({ length: previousLines.length + 1 }, () => (
     Array<number>(currentLines.length + 1).fill(0)
@@ -672,8 +540,8 @@ function buildLineDiff(previous: string, current: string): DiffRow[] {
 }
 
 function splitLines(text: string) {
-  const normalized = text.replace(/\r\n/g, '\n').trim()
-  return normalized ? normalized.split(/\n+/) : []
+  const normalized = text.replace(/\r\n/g, '\n')
+  return normalized ? normalized.split('\n') : []
 }
 
 function collapseSameRows(rows: DiffRow[]) {

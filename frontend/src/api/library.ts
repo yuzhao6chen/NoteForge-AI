@@ -24,6 +24,7 @@ export interface MaterialSummary {
 }
 
 export interface StoredArticle extends ArticleSummary {
+  version_count: number
   outline?: string
   content: string
   body_content: string
@@ -53,6 +54,7 @@ export interface ArticleVersion {
 }
 
 export interface ArticleSavePayload {
+  expected_version_count: number
   title: string
   content: string
   platform: string
@@ -66,11 +68,11 @@ export function listArticles() {
 }
 
 export function getArticle(articleId: string) {
-  return getJson<StoredArticle>(`/api/articles/${articleId}`)
+  return getJson<StoredArticle>(`/api/articles/${encodeURIComponent(articleId)}`)
 }
 
 export function saveArticle(articleId: string, payload: ArticleSavePayload) {
-  return putJson<StoredArticle & { saved_version?: ArticleVersion }>(`/api/articles/${articleId}`, payload)
+  return putJson<StoredArticle & { saved_version: ArticleVersion }>(`/api/articles/${encodeURIComponent(articleId)}`, payload)
 }
 
 export function listMaterials() {
@@ -78,13 +80,13 @@ export function listMaterials() {
 }
 
 export function getMaterial(materialId: string) {
-  return getJson<StoredMaterial>(`/api/materials/${materialId}`)
+  return getJson<StoredMaterial>(`/api/materials/${encodeURIComponent(materialId)}`)
 }
 
 export function listArticleVersions(articleId: string) {
-  return getJson<ArticleVersion[]>(`/api/articles/${articleId}/versions`)
+  return getJson<ArticleVersion[]>(`/api/articles/${encodeURIComponent(articleId)}/versions`)
 }
 
 export function getArticleVersion(articleId: string, versionNo: number) {
-  return getJson<ArticleVersion>(`/api/articles/${articleId}/versions/${versionNo}`)
+  return getJson<ArticleVersion>(`/api/articles/${encodeURIComponent(articleId)}/versions/${versionNo}`)
 }
